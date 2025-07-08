@@ -8,6 +8,12 @@
 (define-constant err-invalid-score (err u106))
 (define-constant err-course-not-active (err u107))
 
+(define-constant err-group-not-found (err u200))
+(define-constant err-group-full (err u201))
+(define-constant err-already-in-group (err u202))
+(define-constant err-not-group-member (err u203))
+(define-constant err-group-not-ready (err u204))
+
 (define-fungible-token learn-token)
 
 (define-map courses
@@ -281,4 +287,119 @@
     total-courses: (- (var-get next-course-id) u1),
     total-token-supply: (ft-get-supply learn-token)
   }
+)
+
+
+(define-map study-groups
+  { course-id: uint, group-id: uint }
+  {
+    creator: principal,
+    group-name: (string-ascii 50),
+    max-members: uint,
+    current-members: uint,
+    reward-per-member: uint,
+    is-active: bool,
+    created-at: uint
+  }
+)
+
+(define-map group-memberships
+  { course-id: uint, group-id: uint, member: principal }
+  {
+    joined-at: uint,
+    contribution-score: uint,
+    has-claimed-reward: bool
+  }
+)
+
+(define-data-var next-group-id uint u1)
+
+(define-public (create-study-group
+  (course-id uint)
+  (group-name (string-ascii 50))
+  (max-members uint)
+  (reward-per-member uint))
+  (let ((group-id (var-get next-group-id)))
+    (asserts! (is-some (map-get? enrollments { student: tx-sender, course-id: course-id })) err-not-enrolled)
+    (asserts! (> max-members u1) err-invalid-score)
+    (asserts! (<= max-members u10) err-invalid-score)
+    
+    (map-set study-groups
+      { course-id: course-id, group-id: group-id }
+      {
+        creator: tx-sender,
+        group-name: group-name,
+        max-members: max-members,
+        current-members: u1,
+        reward-per-member: reward-per-member,
+        is-active: true,
+        created-at: stacks-block-height
+      }
+    )
+    
+    (map-set group-memberships
+      { course-id: course-id, group-id: group-id, member: tx-sender }
+      {
+        joined-at: stacks-block-height,
+        contribution-score: u0,
+        has-claimed-reward: false
+      }
+    )
+    
+    (var-set next-group-id (+ group-id u1))
+    (ok group-id)
+  )
+)
+
+(define-public (join-study-group (course-id uint) (group-id uint))
+  (let ((group (unwrap! (map-get? study-groups { course-id: course-id, group-id: group-id }) err-group-not-found)))
+    (asserts! (is-some (map-get? enrollments { student: tx-sender, course-id: course-id })) err-not-enrolled)
+    (asserts! (get is-active group) err-course-not-active)
+    (asserts! (< (get current-members group) (get max-members group)) err-group-full)
+    (asserts! (is-none (map-get? group-memberships { course-id: course-id, group-id: group-id, member: tx-sender })) err-already-in-group)
+    
+    (map-set study-groups
+      { course-id: course-id, group-id: group-id }
+      (merge group { current-members: (+ (get current-members group) u1) })
+    )
+    
+    (map-set group-memberships
+      { course-id: course-id, group-id: group-id, member: tx-sender }
+      {
+        joined-at: stacks-block-height,
+        contribution-score: u0,
+        has-claimed-reward: false
+      }
+    )
+    (ok true)
+  )
+)
+
+(define-public (claim-group-reward (course-id uint) (group-id uint))
+  (let (
+    (group (unwrap! (map-get? study-groups { course-id: course-id, group-id: group-id }) err-group-not-found))
+    (membership (unwrap! (map-get? group-memberships { course-id: course-id, group-id: group-id, member: tx-sender }) err-not-group-member))
+    (enrollment (unwrap! (map-get? enrollments { student: tx-sender, course-id: course-id }) err-not-enrolled))
+  )
+    (asserts! (get is-completed enrollment) err-not-enrolled)
+    (asserts! (not (get has-claimed-reward membership)) err-already-completed)
+    (asserts! (>= (get current-members group) u3) err-group-not-ready)
+    
+    (map-set group-memberships
+      { course-id: course-id, group-id: group-id, member: tx-sender }
+      (merge membership { has-claimed-reward: true })
+    )
+    
+    (try! (ft-mint? learn-token (get reward-per-member group) tx-sender))
+    (update-student-tokens (get reward-per-member group))
+    (ok true)
+  )
+)
+
+(define-read-only (get-study-group (course-id uint) (group-id uint))
+  (map-get? study-groups { course-id: course-id, group-id: group-id })
+)
+
+(define-read-only (get-group-membership (course-id uint) (group-id uint) (member principal))
+  (map-get? group-memberships { course-id: course-id, group-id: group-id, member: member })
 )
