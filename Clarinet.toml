@@ -17,6 +17,10 @@ epoch = 3.1
 path = 'contracts/skill-badges.clar'
 clarity_version = 3
 epoch = 3.1
+[contracts.progress-snapshots]
+path = 'contracts/progress-snapshots.clar'
+clarity_version = 3
+epoch = 3.1
 [repl.analysis]
 passes = ['check_checker']
 
